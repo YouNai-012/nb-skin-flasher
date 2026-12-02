@@ -19,8 +19,11 @@ public final class SkinUploader {
     public static final int CMD_FILE_SET = 0x8B;
 
     private static final byte BT_ID = 0x3E;
-    private static final byte TARGET = 0x04;
+    private static final byte TARGET_BLE = 0x04;
+    private static final byte TARGET_DASH = 0x23;
     private static final int CHUNK = 128;
+
+    private byte target = TARGET_BLE;
 
     public interface Log {
         void line(String s);
@@ -48,7 +51,7 @@ public final class SkinUploader {
         f[1] = (byte) 0xA5;
         f[2] = (byte) plen;
         f[3] = BT_ID;
-        f[4] = TARGET;
+        f[4] = target;
         f[5] = (byte) cmd;
         f[6] = (byte) (index & 0xFF);
         if (payload != null) System.arraycopy(payload, 0, f, 7, plen);
@@ -86,7 +89,7 @@ public final class SkinUploader {
     public boolean authenticate(byte[] serialBytes) throws Exception {
         byte[] plain = new byte[7 + serialBytes.length];
         plain[0] = 0x5A; plain[1] = (byte) 0xA5; plain[2] = (byte) serialBytes.length;
-        plain[3] = BT_ID; plain[4] = TARGET; plain[5] = (byte) CMD_AUTH; plain[6] = 0x00;
+        plain[3] = BT_ID; plain[4] = TARGET_BLE; plain[5] = (byte) CMD_AUTH; plain[6] = 0x00;
         System.arraycopy(serialBytes, 0, plain, 7, serialBytes.length);
 
         byte[] wire = crypto.encryptFrame(counter++, plain);
@@ -101,7 +104,7 @@ public final class SkinUploader {
             if (rx.length < 4 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
             byte[] plainRx = crypto.decryptFrame(rx);
             log.line("RX " + NbCrypto.hex(plainRx));
-            if (plainRx.length >= 7 && plainRx[3] == TARGET && plainRx[5] == (byte) CMD_AUTH) {
+            if (plainRx.length >= 7 && plainRx[3] == TARGET_BLE && plainRx[5] == (byte) CMD_AUTH) {
                 boolean ok = plainRx[6] == 1;
                 log.line(ok ? "AUTH 通过" : "AUTH 被拒");
                 return ok;
@@ -115,6 +118,7 @@ public final class SkinUploader {
 
     /** Send only fileInfo and report what the display answers. Writes nothing. */
     public boolean probeInfo(byte[] skin, int skinId, int skinVer) throws Exception {
+        target = TARGET_DASH;
         byte[] md5 = NbCrypto.md5(skin);
         log.line("皮肤 " + skin.length + " B md5=" + NbCrypto.hex(md5));
         byte[] info = new byte[4 + 1 + 4 + 2 + 16];
@@ -137,11 +141,12 @@ public final class SkinUploader {
             log.line("fileInfo 无回包");
             return false;
         }
-        log.line("fileInfo 回包长度 " + r.length);
+        log.line("fileInfo 回包 " + NbCrypto.hex(r));
         return true;
     }
 
     public boolean upload(byte[] skin, int skinId, int skinVer) throws Exception {
+        target = TARGET_DASH;
         byte[] md5 = NbCrypto.md5(skin);
         log.line("皮肤 " + skin.length + " B md5=" + NbCrypto.hex(md5));
 
@@ -199,7 +204,7 @@ public final class SkinUploader {
         set[4] = (byte) (skinVer & 0xFF);
         set[5] = (byte) ((skinVer >> 8) & 0xFF);
 
-        byte[] setReply = sendAndWait(CMD_FILE_SET, 0, set, 6000);
+        byte[] setReply = sendAndWait(CMD_FILE_SET, 1, set, 6000);
         if (setReply == null) {
             log.line("fileSet 无回包");
             return false;
