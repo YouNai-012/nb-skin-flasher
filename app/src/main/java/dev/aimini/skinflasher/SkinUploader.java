@@ -94,7 +94,7 @@ public final class SkinUploader {
         byte[] wire = crypto.encryptFrame(counter++, plain);
         ble.drain();
         ble.send(wire);
-        log.line("TX AUTH ctr=" + (counter - 1));
+        log.line("TX AUTH ctr=" + (counter - 1) + " wire=" + NbCrypto.hex(wire));
 
         long deadline = System.currentTimeMillis() + 6000;
         while (System.currentTimeMillis() < deadline) {
