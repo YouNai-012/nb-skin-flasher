@@ -111,15 +111,15 @@ public final class NbCrypto {
         block[15] = (byte) ((plain.length - 3) & 0xFF);
         byte[] state = aesBlock(sessionKey, block);
 
-        byte[] header = Arrays.copyOf(plain, 3);
-        byte[] paddedHeader = pad16(header);
-        state = aesBlock(sessionKey, xor(state, paddedHeader));
+        // header is only 3 bytes; XOR into the state without padding
+        for (int i = 0; i < 3; i++) state[i] ^= plain[i];
+        state = aesBlock(sessionKey, state);
 
+        // body chunks: XOR only the valid bytes of the tail block
         for (int off = 3; off < plain.length; off += 16) {
             int n = Math.min(16, plain.length - off);
-            byte[] chunk = new byte[16];
-            System.arraycopy(plain, off, chunk, 0, n);
-            state = aesBlock(sessionKey, xor(state, chunk));
+            for (int i = 0; i < n; i++) state[i] ^= plain[off + i];
+            state = aesBlock(sessionKey, state);
         }
 
         byte[] maskBlock = new byte[16];
