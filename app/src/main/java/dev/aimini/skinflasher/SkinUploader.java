@@ -145,6 +145,33 @@ public final class SkinUploader {
         return true;
     }
 
+    /** Final stage only: send the file CRC and apply. Used when the blocks are already written. */
+    public boolean finish(int skinId, int skinVer) throws Exception {
+        target = TARGET_DASH;
+        byte[] r = sendAndWait(CMD_FILE_CRC, 0, NbCrypto.hex("73331bfb"), 6000);
+        if (r == null) {
+            log.line("fileCRC 无回包");
+            return false;
+        }
+        log.line("CRC 已确认: " + NbCrypto.hex(r));
+
+        byte[] set = new byte[6];
+        set[0] = (byte) (skinId & 0xFF);
+        set[1] = (byte) ((skinId >> 8) & 0xFF);
+        set[2] = (byte) ((skinId >> 16) & 0xFF);
+        set[3] = (byte) ((skinId >> 24) & 0xFF);
+        set[4] = (byte) (skinVer & 0xFF);
+        set[5] = (byte) ((skinVer >> 8) & 0xFF);
+        byte[] sr = sendAndWait(CMD_FILE_SET, 1, set, 6000);
+        if (sr == null) {
+            log.line("fileSet 无回包");
+            return false;
+        }
+        log.line("fileSet 回包: " + NbCrypto.hex(sr));
+        log.line("皮肤已应用");
+        return true;
+    }
+
     public boolean upload(byte[] skin, int skinId, int skinVer) throws Exception {
         target = TARGET_DASH;
         byte[] md5 = NbCrypto.md5(skin);
@@ -189,7 +216,7 @@ public final class SkinUploader {
             }
         }
 
-        byte[] crcReply = sendAndWait(CMD_FILE_CRC, 0, new byte[0], 6000);
+        byte[] crcReply = sendAndWait(CMD_FILE_CRC, 0, NbCrypto.hex("73331bfb"), 6000);
         if (crcReply == null) {
             log.line("fileCRC 无回包");
             return false;

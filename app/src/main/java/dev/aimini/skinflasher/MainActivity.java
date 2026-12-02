@@ -69,6 +69,11 @@ public class MainActivity extends Activity implements NbBle.Listener {
         autoBtn.setOnClickListener(v -> loadFixedSkin());
         root.addView(autoBtn);
 
+        Button finBtn = new Button(this);
+        finBtn.setText("4. 只发 CRC 并应用（数据已写完）");
+        finBtn.setOnClickListener(v -> doFinish());
+        root.addView(finBtn);
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setPadding(0, 16, 0, 0);
@@ -164,6 +169,21 @@ public class MainActivity extends Activity implements NbBle.Listener {
                 ui.post(() -> uploadBtn.setEnabled(uploader != null));
             } catch (Exception e) {
                 log("载入失败: " + e + " 路径=" + f);
+            }
+        }).start();
+    }
+
+    private void doFinish() {
+        if (uploader == null) {
+            Toast.makeText(this, "先连接车辆", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                boolean ok = uploader.finish(skinId, skinVer);
+                log(ok ? "完成" : "应用失败");
+            } catch (Exception e) {
+                log("应用异常: " + e);
             }
         }).start();
     }
