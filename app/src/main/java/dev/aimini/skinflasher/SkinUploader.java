@@ -43,16 +43,15 @@ public final class SkinUploader {
 
     private byte[] frame(int cmd, int index, byte[] payload) {
         int plen = payload == null ? 0 : payload.length;
-        byte[] f = new byte[8 + plen];
+        byte[] f = new byte[7 + plen];
         f[0] = 0x5A;
         f[1] = (byte) 0xA5;
         f[2] = (byte) plen;
         f[3] = BT_ID;
         f[4] = TARGET;
         f[5] = (byte) cmd;
-        f[6] = (byte) ((index >> 8) & 0xFF);
-        f[7] = (byte) (index & 0xFF);
-        if (payload != null) System.arraycopy(payload, 0, f, 8, plen);
+        f[6] = (byte) (index & 0xFF);
+        if (payload != null) System.arraycopy(payload, 0, f, 7, plen);
         return f;
     }
 
@@ -72,7 +71,7 @@ public final class SkinUploader {
             byte[] plainRx = crypto.decryptFrame(rx);
             if (plainRx.length >= 8) {
                 int rcmd = plainRx[5] & 0xFF;
-                int ridx = ((plainRx[6] & 0xFF) << 8) | (plainRx[7] & 0xFF);
+                int ridx = plainRx[6] & 0xFF;
                 log.line("RX cmd=" + Integer.toHexString(rcmd) + " idx=" + ridx + " raw=" + NbCrypto.hex(plainRx));
                 return plainRx;
             }
