@@ -141,10 +141,19 @@ public class NbBle {
                     }
                 }
                 BluetoothGattService svc = null;
+                // Prefer the Ninebot "Hospitality" service (…006e-696e65626f74) over Nordic UART.
                 for (BluetoothGattService s : g.getServices()) {
-                    if (s.getUuid().toString().toLowerCase().contains("6e40")) {
+                    if (s.getUuid().toString().toLowerCase().contains("006e-696e65626f74")) {
                         svc = s;
                         break;
+                    }
+                }
+                if (svc == null) {
+                    for (BluetoothGattService s : g.getServices()) {
+                        if (s.getUuid().toString().toLowerCase().contains("6e40")) {
+                            svc = s;
+                            break;
+                        }
                     }
                 }
                 if (svc == null) {

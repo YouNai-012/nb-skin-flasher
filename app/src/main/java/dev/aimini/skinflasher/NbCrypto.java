@@ -19,7 +19,7 @@ public final class NbCrypto {
 
     public NbCrypto(String bleName) {
         byte[] name16 = pad16(ascii(bleName));
-        initialMask = aesBlock(sha1(concat(name16, FW_DATA)), FW_DATA);
+        initialMask = aesBlock(Arrays.copyOf(sha1(concat(name16, FW_DATA)), 16), FW_DATA);
     }
 
     public byte[] initialMask() { return initialMask; }
