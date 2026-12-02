@@ -47,6 +47,9 @@ public class NbBle {
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic tx;
     private BluetoothGattCharacteristic rx;
+    private final java.util.List<BluetoothGattCharacteristic> notifyChars = new java.util.ArrayList<>();
+    private int notifyIndex;
+    private volatile int lastWriteStatus = -1;
     private final LinkedBlockingQueue<byte[]> inbound = new LinkedBlockingQueue<>();
     private volatile boolean notifyReady;
     private CountDownLatch mtuLatch = new CountDownLatch(1);
@@ -179,28 +182,67 @@ public class NbBle {
                     return;
                 }
                 listener.onLog("TX=" + tx.getUuid() + " RX=" + rx.getUuid());
+                notifyChars.clear();
+                for (BluetoothGattService s : g.getServices()) {
+                    if (!s.getUuid().toString().toLowerCase().contains("6e40")) continue;
+                    for (BluetoothGattCharacteristic c : s.getCharacteristics()) {
+                        int p = c.getProperties();
+                        if ((p & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                                || (p & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
+                            notifyChars.add(c);
+                            listener.onLog("订阅通知 " + c.getUuid());
+                        }
+                    }
+                }
+                if (notifyChars.isEmpty()) {
+                    listener.onLog("没有任何 notify 特征");
+                    connected.countDown();
+                    return;
+                }
                 g.requestMtu(247);
             }
 
             @Override
             public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
                 listener.onLog("MTU=" + mtu);
-                BluetoothGattDescriptor cccd = rx.getDescriptor(CCCD_UUID);
-                if (cccd != null) {
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    } else {
-                        cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                        g.writeDescriptor(cccd);
-                    }
+                notifyIndex = 0;
+                subscribeNext(g);
+            }
+
+            private void subscribeNext(BluetoothGatt g) {
+                if (notifyIndex >= notifyChars.size()) {
+                    notifyReady = true;
+                    listener.onConnected();
+                    connected.countDown();
+                    return;
+                }
+                BluetoothGattCharacteristic c = notifyChars.get(notifyIndex);
+                g.setCharacteristicNotification(c, true);
+                BluetoothGattDescriptor cccd = c.getDescriptor(CCCD_UUID);
+                if (cccd == null) {
+                    listener.onLog("CCCD 缺失 " + c.getUuid());
+                    notifyIndex++;
+                    subscribeNext(g);
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
                 } else {
-                    setNotify(g);
+                    cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    g.writeDescriptor(cccd);
                 }
             }
 
             @Override
             public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
-                setNotify(g);
+                listener.onLog("CCCD " + d.getCharacteristic().getUuid() + " status=" + status);
+                notifyIndex++;
+                subscribeNext(g);
+            }
+
+            @Override
+            public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
+                lastWriteStatus = status;
             }
 
             @Override
@@ -212,7 +254,7 @@ public class NbBle {
                 }
             }
 
-            private void setNotify(BluetoothGatt g) {
+            private void setNotifyUnused(BluetoothGatt g) {
                 if (Build.VERSION.SDK_INT >= 33) {
                     g.setCharacteristicNotification(rx, true);
                 } else {
