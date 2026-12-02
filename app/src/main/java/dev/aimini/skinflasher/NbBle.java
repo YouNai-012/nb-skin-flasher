@@ -56,45 +56,64 @@ public class NbBle {
         this.listener = listener;
     }
 
-    /** Scan for the vehicle by advertised name prefix. Returns the first match or null. */
+    /** Scan without any filter, logging every device found. Returns the first name match or null. */
     @SuppressLint("MissingPermission")
     public BluetoothDevice scan(String namePrefix, long timeoutMs) throws Exception {
         BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bm.getAdapter();
-        if (adapter == null || !adapter.isEnabled()) throw new IllegalStateException("蓝牙未开启");
+        if (adapter == null) throw new IllegalStateException("没有蓝牙适配器");
+        if (!adapter.isEnabled()) throw new IllegalStateException("蓝牙未开启");
+        if (!adapter.isLeEnabled()) throw new IllegalStateException("LE 未开启");
+        listener.onLog("蓝牙状态: enabled=" + adapter.isEnabled() + " le=" + adapter.isLeEnabled());
 
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+        if (scanner == null) throw new IllegalStateException("扫描器为空（权限？蓝牙关闭？）");
+
         CountDownLatch found = new CountDownLatch(1);
         final BluetoothDevice[] result = new BluetoothDevice[1];
+        final java.util.Set<String> seen = new java.util.HashSet<>();
+        final int[] total = {0};
 
         ScanCallback cb = new ScanCallback() {
             @Override
             public void onScanResult(int callbackType, ScanResult r) {
+                total[0]++;
                 String name = r.getDevice().getName();
-                if (name != null && name.startsWith(namePrefix) && result[0] == null) {
+                String addr = r.getDevice().getAddress();
+                String key = addr + "|" + name;
+                if (seen.add(key)) {
+                    listener.onLog("DEV " + addr + " rssi=" + r.getRssi() + " name=" + name);
+                }
+                if (result[0] == null && name != null && name.toUpperCase().startsWith(namePrefix)) {
                     result[0] = r.getDevice();
                     found.countDown();
                 }
             }
 
             @Override
+            public void onBatchScanResults(java.util.List<ScanResult> results) {
+                for (ScanResult r : results) onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, r);
+            }
+
+            @Override
             public void onScanFailed(int errorCode) {
-                listener.onLog("扫描失败 code=" + errorCode);
+                listener.onLog("扫描失败 code=" + errorCode + "（1=权限 2=重复扫描 3=注册过多 4=硬件）");
                 found.countDown();
             }
         };
 
-        ScanFilter filter = new ScanFilter.Builder()
-                .setServiceUuid(new ParcelUuid(SERVICE_UUID))
-                .build();
         ScanSettings settings = new ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
                 .build();
-        scanner.startScan(Collections.singletonList(filter), settings, cb);
+        listener.onLog("开始扫描（无过滤）");
+        scanner.startScan(null, settings, cb);
         try {
             found.await(timeoutMs, TimeUnit.MILLISECONDS);
         } finally {
             scanner.stopScan(cb);
+            listener.onLog("扫描结束，共回调 " + total[0] + " 次，唯一设备 " + seen.size());
         }
         return result[0];
     }
