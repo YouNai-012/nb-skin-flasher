@@ -1,0 +1,218 @@
+package dev.aimini.skinflasher;
+
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Context;
+import android.os.Build;
+import android.os.ParcelUuid;
+
+import java.util.Collections;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * BLE transport for the Ninebot TFT command channel.
+ * Write to the TX characteristic, receive on the notify characteristic.
+ */
+public class NbBle {
+    public interface Listener {
+        void onLog(String line);
+        void onFrame(byte[] wire);
+        void onConnected();
+        void onDisconnected();
+    }
+
+    private static final UUID SERVICE_UUID = UUID.fromString("00006e40-0000-1000-8000-00805f9b34fb");
+    private static final UUID TX_UUID = UUID.fromString("00006e40-0002-1000-8000-00805f9b34fb");
+    private static final UUID RX_UUID = UUID.fromString("00006e40-0004-1000-8000-00805f9b34fb");
+    private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    private final Context context;
+    private final Listener listener;
+    private BluetoothGatt gatt;
+    private BluetoothGattCharacteristic tx;
+    private BluetoothGattCharacteristic rx;
+    private final LinkedBlockingQueue<byte[]> inbound = new LinkedBlockingQueue<>();
+    private volatile boolean notifyReady;
+    private CountDownLatch mtuLatch = new CountDownLatch(1);
+
+    public NbBle(Context context, Listener listener) {
+        this.context = context;
+        this.listener = listener;
+    }
+
+    /** Scan for the vehicle by advertised name prefix. Returns the first match or null. */
+    @SuppressLint("MissingPermission")
+    public BluetoothDevice scan(String namePrefix, long timeoutMs) throws Exception {
+        BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) throw new IllegalStateException("蓝牙未开启");
+
+        BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+        CountDownLatch found = new CountDownLatch(1);
+        final BluetoothDevice[] result = new BluetoothDevice[1];
+
+        ScanCallback cb = new ScanCallback() {
+            @Override
+            public void onScanResult(int callbackType, ScanResult r) {
+                String name = r.getDevice().getName();
+                if (name != null && name.startsWith(namePrefix) && result[0] == null) {
+                    result[0] = r.getDevice();
+                    found.countDown();
+                }
+            }
+
+            @Override
+            public void onScanFailed(int errorCode) {
+                listener.onLog("扫描失败 code=" + errorCode);
+                found.countDown();
+            }
+        };
+
+        ScanFilter filter = new ScanFilter.Builder()
+                .setServiceUuid(new ParcelUuid(SERVICE_UUID))
+                .build();
+        ScanSettings settings = new ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build();
+        scanner.startScan(Collections.singletonList(filter), settings, cb);
+        try {
+            found.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } finally {
+            scanner.stopScan(cb);
+        }
+        return result[0];
+    }
+
+    @SuppressLint("MissingPermission")
+    public boolean connect(BluetoothDevice device, long timeoutMs) throws Exception {
+        CountDownLatch connected = new CountDownLatch(1);
+        gatt = device.connectGatt(context, false, new BluetoothGattCallback() {
+            @Override
+            public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    listener.onLog("GATT 已连接，发现服务");
+                    g.discoverServices();
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    listener.onDisconnected();
+                    connected.countDown();
+                }
+            }
+
+            @Override
+            public void onServicesDiscovered(BluetoothGatt g, int status) {
+                BluetoothGattService svc = g.getService(SERVICE_UUID);
+                if (svc == null) {
+                    listener.onLog("找不到 6e40 服务");
+                    connected.countDown();
+                    return;
+                }
+                tx = svc.getCharacteristic(TX_UUID);
+                rx = svc.getCharacteristic(RX_UUID);
+                if (tx == null || rx == null) {
+                    listener.onLog("找不到 TX/RX 特征");
+                    connected.countDown();
+                    return;
+                }
+                listener.onLog("TX=" + tx.getUuid() + " RX=" + rx.getUuid());
+                g.requestMtu(247);
+            }
+
+            @Override
+            public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+                listener.onLog("MTU=" + mtu);
+                BluetoothGattDescriptor cccd = rx.getDescriptor(CCCD_UUID);
+                if (cccd != null) {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    } else {
+                        cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                        g.writeDescriptor(cccd);
+                    }
+                } else {
+                    setNotify(g);
+                }
+            }
+
+            @Override
+            public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
+                setNotify(g);
+            }
+
+            @Override
+            public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
+                byte[] v = c.getValue();
+                if (v != null && v.length > 0) {
+                    inbound.offer(v.clone());
+                    listener.onFrame(v.clone());
+                }
+            }
+
+            private void setNotify(BluetoothGatt g) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    g.setCharacteristicNotification(rx, true);
+                } else {
+                    g.setCharacteristicNotification(rx, true);
+                }
+                notifyReady = true;
+                listener.onConnected();
+                connected.countDown();
+            }
+        });
+        boolean ok = connected.await(timeoutMs, TimeUnit.MILLISECONDS);
+        return ok && notifyReady;
+    }
+
+    /** Send one wire frame, splitting it into MTU-sized writes. */
+    @SuppressLint("MissingPermission")
+    public void send(byte[] wire) throws Exception {
+        int chunk = 244;
+        for (int off = 0; off < wire.length; off += chunk) {
+            int n = Math.min(chunk, wire.length - off);
+            byte[] part = new byte[n];
+            System.arraycopy(wire, off, part, 0, n);
+            boolean written;
+            if (Build.VERSION.SDK_INT >= 33) {
+                written = gatt.writeCharacteristic(tx, part,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothGatt.GATT_SUCCESS;
+            } else {
+                tx.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                tx.setValue(part);
+                written = gatt.writeCharacteristic(tx);
+            }
+            if (!written) throw new IllegalStateException("writeCharacteristic 失败 offset=" + off);
+            Thread.sleep(12);
+        }
+    }
+
+    /** Poll the next inbound notification. */
+    public byte[] poll(long timeoutMs) throws InterruptedException {
+        return inbound.poll(timeoutMs, TimeUnit.MILLISECONDS);
+    }
+
+    public void drain() { inbound.clear(); }
+
+    @SuppressLint("MissingPermission")
+    public void close() {
+        if (gatt != null) {
+            gatt.close();
+            gatt = null;
+        }
+        notifyReady = false;
+    }
+}
