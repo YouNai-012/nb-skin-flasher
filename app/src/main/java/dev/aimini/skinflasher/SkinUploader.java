@@ -18,8 +18,8 @@ public final class SkinUploader {
     public static final int CMD_FILE_CRC = 0x78;
     public static final int CMD_FILE_SET = 0x8B;
 
-    private static final byte BT_ID = 0x3F;
-    private static final byte TARGET = 0x3C;
+    private static final byte BT_ID = 0x3E;
+    private static final byte TARGET = 0x04;
     private static final int CHUNK = 128;
 
     public interface Log {
@@ -30,7 +30,7 @@ public final class SkinUploader {
     private final NbCrypto crypto;
     private final String sn;
     private final Log log;
-    private int counter = 1;
+    private int counter = 2;
 
     public SkinUploader(NbBle ble, NbCrypto crypto, String sn, Log log) {
         this.ble = ble;
@@ -59,18 +59,18 @@ public final class SkinUploader {
 
     private byte[] sendAndWait(int cmd, int index, byte[] payload, long timeoutMs) throws Exception {
         byte[] plain = frame(cmd, index, payload);
-        byte[] wire = counter < 2 ? crypto.encryptInitial(plain) : crypto.encryptFrame(counter, plain);
-        if (counter >= 2) counter++;
+        int used = counter++;
+        byte[] wire = crypto.encryptFrame(used, plain);
         ble.drain();
         ble.send(wire);
-        log.line("TX cmd=" + Integer.toHexString(cmd) + " idx=" + index + " len=" + wire.length);
+        log.line("TX cmd=" + Integer.toHexString(cmd) + " idx=" + index + " ctr=" + used + " len=" + wire.length);
 
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
             byte[] rx = ble.poll(deadline - System.currentTimeMillis());
             if (rx == null) break;
             if (rx.length < 4 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
-            byte[] plainRx = counter < 3 ? crypto.decryptInitial(rx) : crypto.decryptFrame(rx);
+            byte[] plainRx = crypto.decryptFrame(rx);
             if (plainRx.length >= 8) {
                 int rcmd = plainRx[5] & 0xFF;
                 int ridx = ((plainRx[6] & 0xFF) << 8) | (plainRx[7] & 0xFF);
@@ -81,32 +81,36 @@ public final class SkinUploader {
         return null;
     }
 
-    // ---- handshake ----
-
     /**
-     * @param auth16 auth_param from PRE_COMM reply
-     * @param password16 vehicle password (ASCII hex "BDA7FEC8BFACCC0A")
+     * Login handshake: AUTH frame carries the 14-byte vehicle serial, encrypted with
+     * the session key derived from (password, auth_param).
      */
-    public boolean handshake(byte[] auth16, byte[] password16) throws Exception {
-        crypto.establish(password16, auth16);
+    public boolean authenticate(byte[] serialBytes) throws Exception {
+        byte[] plain = new byte[7 + serialBytes.length];
+        plain[0] = 0x5A; plain[1] = (byte) 0xA5; plain[2] = (byte) serialBytes.length;
+        plain[3] = BT_ID; plain[4] = TARGET; plain[5] = (byte) CMD_AUTH; plain[6] = 0x00;
+        System.arraycopy(serialBytes, 0, plain, 7, serialBytes.length);
 
-        // AUTH: header + password + auth_param + crc16
-        byte[] payload = new byte[16 + 16 + 2];
-        System.arraycopy(password16, 0, payload, 0, 16);
-        System.arraycopy(auth16, 0, payload, 16, 16);
-        int sum = 0;
-        for (byte b : payload) sum = (sum + (b & 0xFF)) & 0xFFFF;
-        payload[32] = (byte) (sum & 0xFF);
-        payload[33] = (byte) ((sum >> 8) & 0xFF);
+        byte[] wire = crypto.encryptFrame(counter++, plain);
+        ble.drain();
+        ble.send(wire);
+        log.line("TX AUTH ctr=" + (counter - 1));
 
-        byte[] reply = sendAndWait(CMD_AUTH, 0, payload, 3000);
-        if (reply == null) {
-            log.line("AUTH 无回包");
-            return false;
+        long deadline = System.currentTimeMillis() + 6000;
+        while (System.currentTimeMillis() < deadline) {
+            byte[] rx = ble.poll(deadline - System.currentTimeMillis());
+            if (rx == null) break;
+            if (rx.length < 4 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
+            byte[] plainRx = crypto.decryptFrame(rx);
+            log.line("RX " + NbCrypto.hex(plainRx));
+            if (plainRx.length >= 7 && plainRx[3] == TARGET && plainRx[5] == (byte) CMD_AUTH) {
+                boolean ok = plainRx[6] == 1;
+                log.line(ok ? "AUTH 通过" : "AUTH 被拒");
+                return ok;
+            }
         }
-        int rcmd = reply[5] & 0xFF;
-        log.line("AUTH 回包 cmd=" + Integer.toHexString(rcmd));
-        return rcmd == CMD_AUTH || rcmd == CMD_ACK;
+        log.line("AUTH 无回包");
+        return false;
     }
 
     // ---- skin transfer ----

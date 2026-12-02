@@ -95,21 +95,13 @@ public class ScanService extends Service {
                 if (k != null) k.log(line);
             });
 
-            byte[] comm = new byte[3 + 8 + 32 + 2];
-            comm[0] = 0x5A; comm[1] = (byte) 0xA5; comm[2] = (byte) (comm.length - 3);
-            comm[3] = 0x3F; comm[4] = 0x3C; comm[5] = 0x5B;
-            comm[6] = 0x00; comm[7] = 0x00;
-            comm[8] = 0x01; comm[9] = 0x00; comm[10] = 0x00; comm[11] = 0x00;
-            int sum = 0;
-            for (byte b : comm) sum = (sum + (b & 0xFF)) & 0xFFFF;
-            sum = (~sum) & 0xFFFF;
-            comm[comm.length - 1] = (byte) ((sum >> 8) & 0xFF);
-
+            byte[] comm = NbCrypto.hex("5AA5003E045B00");
             ble.drain();
             ble.send(crypto.encryptInitial(comm));
             s.log("TX COMM 0x5B");
 
             byte[] auth = null;
+            byte[] serial = null;
             long deadline = System.currentTimeMillis() + 8000;
             while (System.currentTimeMillis() < deadline && auth == null) {
                 byte[] rx = ble.poll(deadline - System.currentTimeMillis());
@@ -117,11 +109,14 @@ public class ScanService extends Service {
                 if (rx.length < 4 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
                 byte[] plain = crypto.decryptInitial(rx);
                 s.log("RX " + NbCrypto.hex(plain));
-                int cmd = plain[5] & 0xFF;
-                if (cmd == 0x5C && plain.length >= 24) {
+                if (plain.length >= 37 && plain[3] == 0x04 && plain[5] == 0x5B) {
                     auth = new byte[16];
-                    System.arraycopy(plain, 8, auth, 0, 16);
+                    System.arraycopy(plain, 7, auth, 0, 16);
+                    serial = new byte[14];
+                    System.arraycopy(plain, 23, serial, 0, 14);
+                    s.log("savedKey=" + (plain[6] != 0));
                     s.log("auth_param=" + NbCrypto.hex(auth));
+                    s.log("serial=" + new String(serial).trim());
                 }
             }
             if (auth == null) {
@@ -129,9 +124,14 @@ public class ScanService extends Service {
                 stopSelf();
                 return;
             }
+            crypto.establish(NbCrypto.hex("BDA7FEC8BFACCC0A"), auth);
+            uploader = new SkinUploader(ble, crypto, "23DGF2626J0931", line -> {
+                Sink k = sink;
+                if (k != null) k.log(line);
+            });
             s.log("AUTH 中 ...");
-            boolean ok = uploader.handshake(auth, NbCrypto.hex("BDA7FEC8BFACCC0A"));
-            s.log(ok ? "握手成功，可以上传" : "握手失败");
+            boolean ok = uploader.authenticate(serial);
+            s.log(ok ? "认证成功，可以上传" : "认证失败");
             if (ok && s != null) s.connected(ble, crypto, uploader);
         } catch (Exception e) {
             Sink k = sink;
