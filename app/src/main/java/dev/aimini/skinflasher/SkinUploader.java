@@ -42,18 +42,17 @@ public final class SkinUploader {
     // ---- frame building ----
 
     private byte[] frame(int cmd, int index, byte[] payload) {
-        int bodyLen = 3 + 1 + 1 + 2 + (payload == null ? 0 : payload.length);
-        int len = bodyLen + 6;
-        byte[] f = new byte[3 + len];
+        int plen = payload == null ? 0 : payload.length;
+        byte[] f = new byte[3 + 4 + plen];
         f[0] = 0x5A;
         f[1] = (byte) 0xA5;
-        f[2] = (byte) len;
+        f[2] = (byte) plen;
         f[3] = BT_ID;
         f[4] = TARGET;
         f[5] = (byte) cmd;
         f[6] = (byte) ((index >> 8) & 0xFF);
         f[7] = (byte) (index & 0xFF);
-        if (payload != null) System.arraycopy(payload, 0, f, 8, payload.length);
+        if (payload != null) System.arraycopy(payload, 0, f, 8, plen);
         return f;
     }
 
