@@ -124,6 +124,7 @@ public final class NbCrypto {
 
         byte[] maskBlock = new byte[16];
         maskBlock[0] = 1;
+        System.arraycopy(nonce, 0, maskBlock, 1, 13);
         byte[] mask = aesBlock(sessionKey, maskBlock);
         byte[] tag = new byte[4];
         for (int i = 0; i < 4; i++) tag[i] = (byte) (state[i] ^ mask[i]);
