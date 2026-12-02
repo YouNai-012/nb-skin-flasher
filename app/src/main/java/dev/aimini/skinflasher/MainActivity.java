@@ -67,98 +67,45 @@ public class MainActivity extends Activity implements NbBle.Listener {
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         setContentView(root);
-        requestBlePermissions();
+        requestPermissions();
     }
 
-    private void requestBlePermissions() {
+    private void requestPermissions() {
         if (Build.VERSION.SDK_INT >= 31) {
             requestPermissions(new String[]{
                     Manifest.permission.BLUETOOTH_SCAN,
-                    Manifest.permission.BLUETOOTH_CONNECT
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.POST_NOTIFICATIONS
             }, 1);
         }
     }
 
     private void log(String s) {
-        ui.post(() -> {
-            logView.append(s + "\n");
-        });
+        android.util.Log.i("NBSF", s);
+        ui.post(() -> logView.append(s + "\n"));
     }
 
-    @Override public void onLog(String line) { log(line); }
+    @Override public void onLog(String line) { }
     @Override public void onFrame(byte[] wire) { }
-    @Override public void onConnected() { log("通知通道就绪"); }
-    @Override public void onDisconnected() { log("GATT 断开"); }
+    @Override public void onConnected() { }
+    @Override public void onDisconnected() { }
 
     private void doConnect() {
         scanBtn.setEnabled(false);
-        new Thread(() -> {
-            try {
-                ble = new NbBle(this, this);
-                log("扫描 " + SN + " ...");
-                android.bluetooth.BluetoothDevice dev = ble.scan(SN, 20000);
-                if (dev == null) {
-                    log("没找到设备");
-                    ui.post(() -> scanBtn.setEnabled(true));
-                    return;
-                }
-                log("找到 " + dev.getAddress() + "，连接中");
-                if (!ble.connect(dev, 20000)) {
-                    log("连接失败");
-                    ui.post(() -> scanBtn.setEnabled(true));
-                    return;
-                }
-                log("已连接，开始握手");
-                crypto = new NbCrypto(SN);
-                uploader = new SkinUploader(ble, crypto, SN, this::log);
-
-                // PRE_COMM: 5B COMM with initial mask, waits for 5C reply carrying auth_param
-                byte[] comm = new byte[3 + 3 + 1 + 1 + 2 + 4 + 6];
-                comm[0] = 0x5A; comm[1] = (byte) 0xA5; comm[2] = (byte) (comm.length - 3);
-                comm[3] = 0x3F; comm[4] = 0x3C; comm[5] = (byte) 0x5B;
-                comm[6] = 0x00; comm[7] = 0x00;
-                comm[8] = 0x01; comm[9] = 0x00; comm[10] = 0x00; comm[11] = 0x00;
-                byte[] wire = crypto.encryptInitial(comm);
-                ble.send(wire);
-                log("TX COMM 0x5B");
-
-                byte[] auth = null;
-                long deadline = System.currentTimeMillis() + 8000;
-                while (System.currentTimeMillis() < deadline && auth == null) {
-                    byte[] rx = ble.poll(deadline - System.currentTimeMillis());
-                    if (rx == null) break;
-                    if (rx.length < 4 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
-                    byte[] plain = crypto.decryptInitial(rx);
-                    log("RX " + NbCrypto.hex(plain));
-                    int cmd = plain[5] & 0xFF;
-                    if (cmd == 0x5C && plain.length >= 8 + 16) {
-                        auth = new byte[16];
-                        System.arraycopy(plain, 8, auth, 0, 16);
-                        log("auth_param=" + NbCrypto.hex(auth));
-                    }
-                }
-                if (auth == null) {
-                    log("没有拿到 auth_param");
-                    ui.post(() -> scanBtn.setEnabled(true));
-                    return;
-                }
-                byte[] password = NbCrypto.hex(PASSWORD_HEX);
-                log("AUTH 中 ...");
-                if (!uploader.handshake(auth, password)) {
-                    log("握手失败");
-                    ui.post(() -> scanBtn.setEnabled(true));
-                    return;
-                }
-                log("握手成功，可以上传");
+        ScanService.bind(new ScanService.Sink() {
+            @Override public void log(String s) { MainActivity.this.log(s); }
+            @Override public void connected(NbBle b, NbCrypto c, SkinUploader u) {
+                ble = b;
+                crypto = c;
+                uploader = u;
                 ui.post(() -> {
                     scanBtn.setEnabled(true);
                     if (skin != null) uploadBtn.setEnabled(true);
                 });
-            } catch (Exception e) {
-                log("异常: " + e);
-                ui.post(() -> scanBtn.setEnabled(true));
             }
-        }).start();
+        });
+        Intent svc = new Intent(this, ScanService.class).setAction(ScanService.ACTION_SCAN);
+        startForegroundService(svc);
     }
 
     private void pickFile() {
@@ -211,6 +158,6 @@ public class MainActivity extends Activity implements NbBle.Listener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (ble != null) ble.close();
+        ScanService.bind(null);
     }
 }
