@@ -43,7 +43,7 @@ public final class SkinUploader {
 
     private byte[] frame(int cmd, int index, byte[] payload) {
         int plen = payload == null ? 0 : payload.length;
-        byte[] f = new byte[3 + 4 + plen];
+        byte[] f = new byte[8 + plen];
         f[0] = 0x5A;
         f[1] = (byte) 0xA5;
         f[2] = (byte) plen;
