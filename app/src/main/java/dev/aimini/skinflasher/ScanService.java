@@ -124,7 +124,8 @@ public class ScanService extends Service {
                 stopSelf();
                 return;
             }
-            crypto.establish(NbCrypto.hex("BDA7FEC8BFACCC0A"), auth);
+            // The vehicle password is stored as 16 ASCII characters, not as hex digits.
+            crypto.establish("BDA7FEC8BFACCC0A".getBytes(java.nio.charset.StandardCharsets.US_ASCII), auth);
             uploader = new SkinUploader(ble, crypto, "23DGF2626J0931", line -> {
                 Sink k = sink;
                 if (k != null) k.log(line);
