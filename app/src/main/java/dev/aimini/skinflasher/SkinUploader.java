@@ -115,6 +115,34 @@ public final class SkinUploader {
 
     // ---- skin transfer ----
 
+    /** Send only fileInfo and report what the display answers. Writes nothing. */
+    public boolean probeInfo(byte[] skin, int skinId, int skinVer) throws Exception {
+        byte[] md5 = NbCrypto.md5(skin);
+        log.line("皮肤 " + skin.length + " B md5=" + NbCrypto.hex(md5));
+        byte[] info = new byte[4 + 1 + 4 + 2 + 16];
+        int size = skin.length;
+        info[0] = (byte) (size & 0xFF);
+        info[1] = (byte) ((size >> 8) & 0xFF);
+        info[2] = (byte) ((size >> 16) & 0xFF);
+        info[3] = (byte) ((size >> 24) & 0xFF);
+        info[4] = 0x01;
+        info[5] = (byte) (skinId & 0xFF);
+        info[6] = (byte) ((skinId >> 8) & 0xFF);
+        info[7] = (byte) ((skinId >> 16) & 0xFF);
+        info[8] = (byte) ((skinId >> 24) & 0xFF);
+        info[9] = (byte) (skinVer & 0xFF);
+        info[10] = (byte) ((skinVer >> 8) & 0xFF);
+        System.arraycopy(md5, 0, info, 11, 16);
+
+        byte[] r = sendAndWait(CMD_FILE_INFO, 1, info, 6000);
+        if (r == null) {
+            log.line("fileInfo 无回包");
+            return false;
+        }
+        log.line("fileInfo 回包长度 " + r.length);
+        return true;
+    }
+
     public boolean upload(byte[] skin, int skinId, int skinVer) throws Exception {
         byte[] md5 = NbCrypto.md5(skin);
         log.line("皮肤 " + skin.length + " B md5=" + NbCrypto.hex(md5));

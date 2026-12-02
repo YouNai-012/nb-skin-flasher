@@ -59,6 +59,11 @@ public class MainActivity extends Activity implements NbBle.Listener {
         uploadBtn.setOnClickListener(v -> doUpload());
         root.addView(uploadBtn);
 
+        Button probeBtn = new Button(this);
+        probeBtn.setText("2b. 只发 fileInfo（不写入）");
+        probeBtn.setOnClickListener(v -> doProbe());
+        root.addView(probeBtn);
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setPadding(0, 16, 0, 0);
@@ -141,6 +146,21 @@ public class MainActivity extends Activity implements NbBle.Listener {
                 }
             }).start();
         }
+    }
+
+    private void doProbe() {
+        if (skin == null || uploader == null) {
+            Toast.makeText(this, "先连接并选文件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                boolean ok = uploader.probeInfo(skin, skinId, skinVer);
+                log(ok ? "fileInfo 被接受" : "fileInfo 被拒或无响应");
+            } catch (Exception e) {
+                log("fileInfo 异常: " + e);
+            }
+        }).start();
     }
 
     private void doUpload() {
