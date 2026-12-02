@@ -12,7 +12,7 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
-import android.bluetooth.le.ScanFilter;
+
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
@@ -63,8 +63,7 @@ public class NbBle {
         BluetoothAdapter adapter = bm.getAdapter();
         if (adapter == null) throw new IllegalStateException("没有蓝牙适配器");
         if (!adapter.isEnabled()) throw new IllegalStateException("蓝牙未开启");
-        if (!adapter.isLeEnabled()) throw new IllegalStateException("LE 未开启");
-        listener.onLog("蓝牙状态: enabled=" + adapter.isEnabled() + " le=" + adapter.isLeEnabled());
+        listener.onLog("蓝牙状态: enabled=" + adapter.isEnabled());
 
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) throw new IllegalStateException("扫描器为空（权限？蓝牙关闭？）");
