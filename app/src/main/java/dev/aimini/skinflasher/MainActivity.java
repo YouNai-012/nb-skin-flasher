@@ -64,6 +64,11 @@ public class MainActivity extends Activity implements NbBle.Listener {
         probeBtn.setOnClickListener(v -> doProbe());
         root.addView(probeBtn);
 
+        Button autoBtn = new Button(this);
+        autoBtn.setText("2c. 载入内置皮肤文件");
+        autoBtn.setOnClickListener(v -> loadFixedSkin());
+        root.addView(autoBtn);
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setPadding(0, 16, 0, 0);
@@ -146,6 +151,21 @@ public class MainActivity extends Activity implements NbBle.Listener {
                 }
             }).start();
         }
+    }
+
+    private void loadFixedSkin() {
+        java.io.File f = new java.io.File(getExternalFilesDir(null), "skin.rfs");
+        new Thread(() -> {
+            try {
+                skin = java.nio.file.Files.readAllBytes(f.toPath());
+                skinId = 0x000079e2;
+                skinVer = 0x000d;
+                log("已载入内置皮肤 " + skin.length + " B 来自 " + f);
+                ui.post(() -> uploadBtn.setEnabled(uploader != null));
+            } catch (Exception e) {
+                log("载入失败: " + e + " 路径=" + f);
+            }
+        }).start();
     }
 
     private void doProbe() {
