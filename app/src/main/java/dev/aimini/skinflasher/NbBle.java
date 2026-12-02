@@ -134,16 +134,38 @@ public class NbBle {
 
             @Override
             public void onServicesDiscovered(BluetoothGatt g, int status) {
-                BluetoothGattService svc = g.getService(SERVICE_UUID);
+                for (BluetoothGattService s : g.getServices()) {
+                    listener.onLog("SVC " + s.getUuid());
+                    for (BluetoothGattCharacteristic c : s.getCharacteristics()) {
+                        listener.onLog("   CHR " + c.getUuid() + " props=" + Integer.toHexString(c.getProperties()));
+                    }
+                }
+                BluetoothGattService svc = null;
+                for (BluetoothGattService s : g.getServices()) {
+                    if (s.getUuid().toString().toLowerCase().contains("6e40")) {
+                        svc = s;
+                        break;
+                    }
+                }
                 if (svc == null) {
-                    listener.onLog("找不到 6e40 服务");
+                    listener.onLog("没有任何 6e40 服务");
                     connected.countDown();
                     return;
                 }
-                tx = svc.getCharacteristic(TX_UUID);
-                rx = svc.getCharacteristic(RX_UUID);
+                listener.onLog("选中服务 " + svc.getUuid());
+                tx = null;
+                rx = null;
+                for (BluetoothGattCharacteristic c : svc.getCharacteristics()) {
+                    String u = c.getUuid().toString().toLowerCase();
+                    boolean write = (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+                            || (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
+                    boolean notify = (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                            || (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
+                    if (write && tx == null) tx = c;
+                    if (notify && rx == null) rx = c;
+                }
                 if (tx == null || rx == null) {
-                    listener.onLog("找不到 TX/RX 特征");
+                    listener.onLog("服务里没找到可写/可通知特征");
                     connected.countDown();
                     return;
                 }
