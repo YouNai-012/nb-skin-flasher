@@ -277,17 +277,28 @@ public class NbBle {
             int n = Math.min(chunk, wire.length - off);
             byte[] part = new byte[n];
             System.arraycopy(wire, off, part, 0, n);
+            lastWriteStatus = -1;
             boolean written;
+            int writeType = (tx.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                    ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
             if (Build.VERSION.SDK_INT >= 33) {
-                written = gatt.writeCharacteristic(tx, part,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothGatt.GATT_SUCCESS;
+                written = gatt.writeCharacteristic(tx, part, writeType) == BluetoothGatt.GATT_SUCCESS;
             } else {
-                tx.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+                tx.setWriteType(writeType);
                 tx.setValue(part);
                 written = gatt.writeCharacteristic(tx);
             }
-            if (!written) throw new IllegalStateException("writeCharacteristic 失败 offset=" + off);
-            Thread.sleep(12);
+            if (!written) throw new IllegalStateException("writeCharacteristic 被拒绝 offset=" + off);
+            long deadline = System.currentTimeMillis() + 1500;
+            while (lastWriteStatus == -1 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10);
+            }
+            if (lastWriteStatus != -1 && lastWriteStatus != BluetoothGatt.GATT_SUCCESS) {
+                throw new IllegalStateException("写失败 status=" + lastWriteStatus + " offset=" + off);
+            }
+            listener.onLog("写 offset=" + off + " n=" + n + " status=" + lastWriteStatus);
+            Thread.sleep(10);
         }
     }
 
