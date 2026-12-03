@@ -99,6 +99,11 @@ public class MainActivity extends Activity implements NbBle.Listener {
         iapE.setOnClickListener(v -> doIapProbe(385024, "f24be868c400eceb3dfb69e9b6c9d28b"));
         root.addView(iapE);
 
+        Button sweep = new Button(this);
+        sweep.setText("6. 命令扫描 0x00-0x10（空载荷）");
+        sweep.setOnClickListener(v -> doSweep());
+        root.addView(sweep);
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setPadding(0, 16, 0, 0);
@@ -194,6 +199,21 @@ public class MainActivity extends Activity implements NbBle.Listener {
                 ui.post(() -> uploadBtn.setEnabled(uploader != null));
             } catch (Exception e) {
                 log("载入失败: " + e + " 路径=" + f);
+            }
+        }).start();
+    }
+
+    private void doSweep() {
+        if (uploader == null) {
+            Toast.makeText(this, "先连接车辆", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                uploader.scanCommands(0x00, 0x10, this::log);
+                log("扫描完成");
+            } catch (Exception e) {
+                log("扫描异常: " + e);
             }
         }).start();
     }

@@ -128,6 +128,44 @@ public final class SkinUploader {
         return -1;
     }
 
+    /**
+     * Sweep command codes toward the dashboard board with an empty payload and
+     * record which ones answer. Empty payloads cannot carry an erase or write request.
+     */
+    public void scanCommands(int from, int to, Log out) throws Exception {
+        target = TARGET_DASH;
+        for (int cmd = from; cmd <= to; cmd++) {
+            byte[] plain = new byte[8];
+            plain[0] = 0x5A; plain[1] = (byte) 0xA5; plain[2] = 0x00;
+            plain[3] = BT_ID; plain[4] = target; plain[5] = (byte) cmd; plain[6] = 0x00;
+            plain[7] = 0x00;
+            int used = counter++;
+            byte[] wire = crypto.encryptFrame(used, plain);
+            ble.drain();
+            try {
+                ble.send(wire);
+            } catch (Exception e) {
+                out.line(String.format("cmd %02x send fail %s", cmd, e.getMessage()));
+                continue;
+            }
+            long deadline = System.currentTimeMillis() + 1200;
+            boolean answered = false;
+            while (System.currentTimeMillis() < deadline) {
+                byte[] rx = ble.poll(deadline - System.currentTimeMillis());
+                if (rx == null) break;
+                if (rx.length < 7 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
+                byte[] p = crypto.decryptFrame(rx);
+                out.line(String.format("cmd %02x -> src %02x dst %02x cmd %02x idx %02x pl %s",
+                        cmd, p[3], p[4], p[5], p[6], NbCrypto.hex(p).substring(14)));
+                answered = true;
+                break;
+            }
+            if (!answered) {
+                out.line(String.format("cmd %02x -> no reply", cmd));
+            }
+        }
+    }
+
     public boolean authenticate(byte[] serialBytes) throws Exception {
         byte[] plain = new byte[7 + serialBytes.length];
         plain[0] = 0x5A; plain[1] = (byte) 0xA5; plain[2] = (byte) serialBytes.length;
