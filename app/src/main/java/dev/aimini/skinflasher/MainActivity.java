@@ -74,6 +74,16 @@ public class MainActivity extends Activity implements NbBle.Listener {
         finBtn.setOnClickListener(v -> doFinish());
         root.addView(finBtn);
 
+        Button iapA = new Button(this);
+        iapA.setText("5. IAP 探测：TFT 1.79MB（对照，应回 11）");
+        iapA.setOnClickListener(v -> doIapProbe(1791280, "39b9d97bd8e330645092fa072fb59a14"));
+        root.addView(iapA);
+
+        Button iapB = new Button(this);
+        iapB.setText("5b. IAP 探测：本车 4020032 B（有风险，仅探测）");
+        iapB.setOnClickListener(v -> doIapProbe(4020032, "5949941b65983217db9d00e03986922b"));
+        root.addView(iapB);
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setPadding(0, 16, 0, 0);
@@ -169,6 +179,21 @@ public class MainActivity extends Activity implements NbBle.Listener {
                 ui.post(() -> uploadBtn.setEnabled(uploader != null));
             } catch (Exception e) {
                 log("载入失败: " + e + " 路径=" + f);
+            }
+        }).start();
+    }
+
+    private void doIapProbe(int size, String md5Hex) {
+        if (uploader == null) {
+            Toast.makeText(this, "先连接车辆", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            try {
+                int st = uploader.probeIap(size, NbCrypto.hex(md5Hex));
+                log("IAP 探测结果 status=" + st);
+            } catch (Exception e) {
+                log("IAP 探测异常: " + e);
             }
         }).start();
     }

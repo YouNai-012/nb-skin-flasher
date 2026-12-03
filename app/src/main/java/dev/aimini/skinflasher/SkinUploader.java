@@ -86,6 +86,48 @@ public final class SkinUploader {
      * Login handshake: AUTH frame carries the 14-byte vehicle serial, encrypted with
      * the session key derived from (password, auth_param).
      */
+    /**
+     * Probe the dashboard IAP entry: cmd 0x07 carries firmware size (LE32) and MD5.
+     * The display answers cmd 0x0b with the status in its index byte. Nothing is written.
+     */
+    public int probeIap(int firmwareSize, byte[] md5) throws Exception {
+        target = TARGET_DASH;
+        byte[] payload = new byte[20];
+        payload[0] = (byte) (firmwareSize & 0xFF);
+        payload[1] = (byte) ((firmwareSize >> 8) & 0xFF);
+        payload[2] = (byte) ((firmwareSize >> 16) & 0xFF);
+        payload[3] = (byte) ((firmwareSize >> 24) & 0xFF);
+        System.arraycopy(md5, 0, payload, 4, 16);
+
+        byte[] plain = new byte[8 + payload.length];
+        plain[0] = 0x5A; plain[1] = (byte) 0xA5; plain[2] = (byte) payload.length;
+        plain[3] = BT_ID; plain[4] = target; plain[5] = 0x07; plain[6] = 0x00;
+        plain[7] = 0x00;
+        System.arraycopy(payload, 0, plain, 8, payload.length);
+
+        int used = counter++;
+        byte[] wire = crypto.encryptFrame(used, plain);
+        ble.drain();
+        ble.send(wire);
+        log.line("TX IAP BEGIN size=" + firmwareSize + " ctr=" + used);
+
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            byte[] rx = ble.poll(deadline - System.currentTimeMillis());
+            if (rx == null) break;
+            if (rx.length < 4 || rx[0] != 0x5A || rx[1] != (byte) 0xA5) continue;
+            byte[] p = crypto.decryptFrame(rx);
+            log.line("RX " + NbCrypto.hex(p));
+            if (p.length >= 7 && p[3] == TARGET_DASH && p[5] == 0x0B) {
+                int status = p[6] & 0xFF;
+                log.line("IAP status=" + status);
+                return status;
+            }
+        }
+        log.line("IAP 无回包");
+        return -1;
+    }
+
     public boolean authenticate(byte[] serialBytes) throws Exception {
         byte[] plain = new byte[7 + serialBytes.length];
         plain[0] = 0x5A; plain[1] = (byte) 0xA5; plain[2] = (byte) serialBytes.length;
