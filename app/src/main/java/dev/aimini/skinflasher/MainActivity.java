@@ -94,6 +94,11 @@ public class MainActivity extends Activity implements NbBle.Listener {
         iapD.setOnClickListener(v -> doIapProbe(4019004, "00e96738c263e67248176c5a4acee16d"));
         root.addView(iapD);
 
+        Button iapE = new Button(this);
+        iapE.setText("5e. IAP 探测：DIS 385024 B");
+        iapE.setOnClickListener(v -> doIapProbe(385024, "f24be868c400eceb3dfb69e9b6c9d28b"));
+        root.addView(iapE);
+
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setPadding(0, 16, 0, 0);
